@@ -95,6 +95,67 @@ bool SensorManager::initBme(Preferences* prefs) {
     return true;
 }
 
+bool SensorManager::initBmp(Preferences* prefs) {
+    _i2cSdaPin = prefs->getInt(preference_sensor_i2c_sda);
+    _i2cSclPin = prefs->getInt(preference_sensor_i2c_scl);
+    const int tx = prefs->getInt(preference_rs485_txd);
+    const int rx = prefs->getInt(preference_rs485_rxd);
+    if (_i2cSdaPin <= 0 || _i2cSclPin <= 0 || _i2cSdaPin == _i2cSclPin ||
+        _i2cSdaPin == tx || _i2cSdaPin == rx || _i2cSclPin == tx || _i2cSclPin == rx) {
+        setError("BMP280: invalid I2C pins or RS485 pin conflict");
+        return false;
+    }
+    if (!_i2cBme.begin(_i2cSdaPin, _i2cSclPin)) {
+        setError("BMP280: I2C bus initialization failed");
+        return false;
+    }
+    _i2cBme.setTimeOut(50);
+    if (!_bmp.begin(0x76) && !_bmp.begin(0x77)) {
+        setError("BMP280: not found on I2C (0x76/0x77)");
+        return false;
+    }
+    const float temperature = _bmp.readTemperature();
+    const float pressure = _bmp.readPressure() / 100.0f;
+    if (!validateTemperature(temperature) || !validatePressure(pressure)) {
+        setError("BMP280: initial reading invalid");
+        return false;
+    }
+    _bmpTemp = temperature;
+    _bmpPres = pressure;
+    DBG_PRINTLN("BMP280: Active (I2C)");
+    return true;
+}
+
+bool SensorManager::initAht20(Preferences* prefs) {
+    _i2cSdaPin = prefs->getInt(preference_sensor_i2c_sda);
+    _i2cSclPin = prefs->getInt(preference_sensor_i2c_scl);
+    const int tx = prefs->getInt(preference_rs485_txd);
+    const int rx = prefs->getInt(preference_rs485_rxd);
+    if (_i2cSdaPin <= 0 || _i2cSclPin <= 0 || _i2cSdaPin == _i2cSclPin ||
+        _i2cSdaPin == tx || _i2cSdaPin == rx || _i2cSclPin == tx || _i2cSclPin == rx) {
+        setError("AHT20: invalid I2C pins or RS485 pin conflict");
+        return false;
+    }
+    if (!_i2cBme.begin(_i2cSdaPin, _i2cSclPin)) {
+        setError("AHT20: I2C bus initialization failed");
+        return false;
+    }
+    _i2cBme.setTimeOut(50);
+    float temperature, humidity;
+    if (!_aht20.begin(_i2cBme) || !_aht20.read(temperature, humidity)) {
+        setError((String("AHT20: ") + _aht20.errorText()).c_str());
+        return false;
+    }
+    if (!validateTemperature(temperature) || !validateHumidity(humidity)) {
+        setError("AHT20: initial reading invalid");
+        return false;
+    }
+    _aht20Temp = temperature;
+    _aht20Hum = humidity;
+    DBG_PRINTLN("AHT20: Active (I2C)");
+    return true;
+}
+
 bool SensorManager::initDs18x20(Preferences* prefs) {
     _ds18x20Pin = prefs->getInt(preference_sensor_ds18x20_pin);
 
@@ -259,6 +320,16 @@ void SensorManager::begin(Preferences* prefs) {
             ? SensorStatus::ACTIVE : SensorStatus::FAILED_DISABLED;
     }
 
+    if (prefs->getBool(preference_sensor_bmp_enabled, false)) {
+        _bmpStatus = initWithRetry([this](Preferences* p){ return initBmp(p); }, prefs)
+            ? SensorStatus::ACTIVE : SensorStatus::FAILED_DISABLED;
+    }
+
+    if (prefs->getBool(preference_sensor_aht20_enabled, false)) {
+        _aht20Status = initWithRetry([this](Preferences* p){ return initAht20(p); }, prefs)
+            ? SensorStatus::ACTIVE : SensorStatus::FAILED_DISABLED;
+    }
+
     if (prefs->getBool(preference_sensor_ds18x20_enabled)) {
         _ds18x20Status = initWithRetry([this](Preferences* p){ return initDs18x20(p); }, prefs)
             ? SensorStatus::ACTIVE : SensorStatus::FAILED_DISABLED;
@@ -285,6 +356,8 @@ void SensorManager::begin(Preferences* prefs) {
     }
 
     DBG_PRINTLN("=== Sensor Summary ===");
+    DBG_PRINT("AHT20:   "); DBG_PRINTLN(_aht20Status == SensorStatus::ACTIVE ? "ACTIVE" : "off");
+    DBG_PRINT("BMP280:  "); DBG_PRINTLN(_bmpStatus == SensorStatus::ACTIVE ? "ACTIVE" : "off");
     DBG_PRINT("BME280:  "); DBG_PRINTLN(_bmeStatus == SensorStatus::ACTIVE ? "ACTIVE" : "off");
     DBG_PRINT("DS18X20: "); DBG_PRINTLN(_ds18x20Status == SensorStatus::ACTIVE ? "ACTIVE" : "off");
     DBG_PRINT("DHT22:   "); DBG_PRINTLN(_dht22Status == SensorStatus::ACTIVE ? "ACTIVE" : "off");
@@ -331,6 +404,46 @@ void SensorManager::pollBme() {
         _bmeLastTemp = _bmeTemp;
         _bmeLastHum = _bmeHum;
         _bmeLastPres = _bmePres;
+        _newSensorData = true;
+    }
+}
+
+void SensorManager::pollBmp() {
+    const float temperature = _bmp.readTemperature();
+    const float pressure = _bmp.readPressure() / 100.0f;
+    if (!validateTemperature(temperature) || !validatePressure(pressure)) {
+        if (++_bmpFailCount >= SENSOR_MAX_FAIL_COUNT) disableSensor("BMP280", _bmpStatus);
+        return;
+    }
+    _bmpFailCount = 0;
+    _bmpTemp = temperature;
+    _bmpPres = pressure;
+    if (abs(_bmpTemp - _bmpLastTemp) >= tempThreshold ||
+        abs(_bmpPres - _bmpLastPres) >= presThreshold) {
+        _bmpLastTemp = _bmpTemp;
+        _bmpLastPres = _bmpPres;
+        _newSensorData = true;
+    }
+}
+
+void SensorManager::pollAht20() {
+    float temperature, humidity;
+    if (!_aht20.read(temperature, humidity) ||
+        !validateTemperature(temperature) || !validateHumidity(humidity)) {
+        if (++_aht20FailCount >= SENSOR_MAX_FAIL_COUNT) {
+            if (_aht20.errorText()[0]) setError((String("AHT20: ") + _aht20.errorText()).c_str());
+            else setError("AHT20: reading outside valid range");
+            disableSensor("AHT20", _aht20Status);
+        }
+        return;
+    }
+    _aht20FailCount = 0;
+    _aht20Temp = temperature;
+    _aht20Hum = humidity;
+    if (abs(_aht20Temp - _aht20LastTemp) >= tempThreshold ||
+        abs(_aht20Hum - _aht20LastHum) >= humThreshold) {
+        _aht20LastTemp = _aht20Temp;
+        _aht20LastHum = _aht20Hum;
         _newSensorData = true;
     }
 }
@@ -482,6 +595,8 @@ void SensorManager::poll() {
     if (_bmeStatus == SensorStatus::ACTIVE) {
         pollBme();
     }
+    if (_bmpStatus == SensorStatus::ACTIVE) pollBmp();
+    if (_aht20Status == SensorStatus::ACTIVE) pollAht20();
     if (_hcsr04Status == SensorStatus::ACTIVE) {
         pollHcsr04();
     }
@@ -507,18 +622,19 @@ void SensorManager::clearNewData() {
 }
 
 bool SensorManager::hasTempSensor() const {
-    return _bmeStatus == SensorStatus::ACTIVE ||
+    return _aht20Status == SensorStatus::ACTIVE || _bmpStatus == SensorStatus::ACTIVE ||
+           _bmeStatus == SensorStatus::ACTIVE ||
            _ds18x20Status == SensorStatus::ACTIVE ||
            _dht22Status == SensorStatus::ACTIVE;
 }
 
 bool SensorManager::hasHumiditySensor() const {
-    return _bmeStatus == SensorStatus::ACTIVE ||
+    return _aht20Status == SensorStatus::ACTIVE || _bmeStatus == SensorStatus::ACTIVE ||
            _dht22Status == SensorStatus::ACTIVE;
 }
 
 bool SensorManager::hasPressureSensor() const {
-    return _bmeStatus == SensorStatus::ACTIVE;
+    return _bmpStatus == SensorStatus::ACTIVE || _bmeStatus == SensorStatus::ACTIVE;
 }
 
 bool SensorManager::hasDistanceSensor() const {
@@ -548,6 +664,8 @@ static const char* sensorStatusStr(SensorStatus s) {
 }
 
 void SensorManager::toDetectionJson(JsonObject& sensors) const {
+    sensors["AHT20"] = sensorStatusStr(_aht20Status);
+    sensors["BMP280"] = sensorStatusStr(_bmpStatus);
     sensors["BME280"]  = sensorStatusStr(_bmeStatus);
     sensors["DS18X20"] = sensorStatusStr(_ds18x20Status);
     sensors["DHT22"]   = sensorStatusStr(_dht22Status);
@@ -572,7 +690,8 @@ void SensorManager::updateDataStrings() {
         }
     };
 
-    // Temperature (priority: BME > DS18X20 > DHT22)
+    // Shared environmental fields: BME > BMP > AHT20 > DS18X20 > DHT22.
+    // BMP supplies temperature/pressure; AHT20 or DHT can supply humidity.
     if (_bmeStatus == SensorStatus::ACTIVE) {
         dtostrf(_bmeTemp, 2, 1, data.fields[0].value);
         dtostrf(_bmeHum, 2, 1, data.fields[1].value);
@@ -580,6 +699,26 @@ void SensorManager::updateDataStrings() {
     }
     if (_bmeStatus != SensorStatus::NOT_CONFIGURED) {
         setFields(_bmeStatus, 0, 3);
+    } else if (_bmpStatus != SensorStatus::NOT_CONFIGURED) {
+        if (_bmpStatus == SensorStatus::ACTIVE) {
+            dtostrf(_bmpTemp, 2, 1, data.fields[0].value);
+            dtostrf(_bmpPres, 2, 1, data.fields[2].value);
+        }
+        setFields(_bmpStatus, 0, 1);
+        setFields(_bmpStatus, 2, 1);
+        if (_aht20Status != SensorStatus::NOT_CONFIGURED) {
+            if (_aht20Status == SensorStatus::ACTIVE) dtostrf(_aht20Hum, 2, 1, data.fields[1].value);
+            setFields(_aht20Status, 1, 1);
+        } else {
+            if (_dht22Status == SensorStatus::ACTIVE) dtostrf(_dht22Hum, 2, 2, data.fields[1].value);
+            setFields(_dht22Status, 1, 1);
+        }
+    } else if (_aht20Status != SensorStatus::NOT_CONFIGURED) {
+        if (_aht20Status == SensorStatus::ACTIVE) {
+            dtostrf(_aht20Temp, 2, 1, data.fields[0].value);
+            dtostrf(_aht20Hum, 2, 1, data.fields[1].value);
+        }
+        setFields(_aht20Status, 0, 2);
     } else if (_ds18x20Status == SensorStatus::ACTIVE) {
         dtostrf(_ds18x20Temp, 2, 1, data.fields[0].value);
         data.fields[0].active = true;

@@ -5,7 +5,7 @@
         #include <Arduino.h>
         #include <Stream.h>
         #include "ArduinoJson.h"
-        #include "ModbusRTU.h"
+        #include "hcp_modbus_rtu.h"
 #include "bus_log.h"
 #include "bus_position.h"
 #include <atomic>
@@ -239,18 +239,13 @@
                 rs485_pin_txd = localPrefs->getInt(preference_rs485_txd);
                 rs485_pin_rxd = localPrefs->getInt(preference_rs485_rxd);
                 RS485.begin(57600, SERIAL_8E1, rs485_pin_rxd, rs485_pin_txd);
+                RS485.onReceiveError([this](hardwareSerial_error_t error) {
+                    if (error == UART_BUFFER_FULL_ERROR || error == UART_FIFO_OVF_ERROR) ++uartOverflows;
+                    else if (error == UART_PARITY_ERROR) ++uartParityErrors;
+                    else if (error == UART_FRAME_ERROR) ++uartFrameErrors;
+                });
                 mb.begin(&RS485);
                 mb.slave(SLAVE_ID);
-
-                xTaskCreatePinnedToCore(
-                    modbusServeTask, /* Function to implement the task */
-                    "ModBusTask",    /* Name of the task */
-                    10000,           /* Stack size in words */
-                    NULL,            /* Task input parameter */
-                    // 1,  /* Priority of the task */
-                    configMAX_PRIORITIES - 1,
-                    &modBusTask, /* Task handle. */
-                    1);          /* Core where the task should run */
 
                 // Required for Write
                 mb.addHreg(0x9C41, 0, 0x03);  // Commands
@@ -282,10 +277,89 @@
                         busLog.add(BusLog::REGISTER, address, reg->value, value, int(state->currentPosition*100), int(state->targetPosition*100), state->state);
                     return value;
                 }, 0x09);
+
+                // Register tables and callbacks must be complete before the
+                // receiver can invoke them from the other core.
+                const BaseType_t created = xTaskCreatePinnedToCore(
+                    modbusServeTask, "ModBusTask", 10000, nullptr,
+                    configMAX_PRIORITIES - 1, &modBusTask, 1);
+                if (created != pdPASS) {
+                    modBusTask = nullptr;
+                    busLog.add(BusLog::BUS_TASK_ERROR, 0, 0, 0, 0, 0, state->state);
+                }
             }
 
             void handleModbus() {
                 mb.task();
+                processLedTest();
+                const long age = state->responseAge();
+                const bool present = age >= 0 && age < 3;
+                if (present != busWasPresent) {
+                    busWasPresent = present;
+                    busLog.add(present ? BusLog::BUS_RESTORED : BusLog::BUS_LOST,
+                        0, 0, 0, int(state->currentPosition * 100),
+                        int(state->targetPosition * 100), state->state);
+                    if (!present) state->setValid(false);
+                    ++state->revision;
+                }
+            }
+
+            bool busConnected() const {
+                const long age = state->responseAge();
+                return age >= 0 && age < 3;
+            }
+
+            String requestLedTest() {
+                if (busConnected()) return "Test gesperrt: BUS verbunden.";
+                const auto &receiver = mb.diagnostics;
+                if (!modBusTask || !receiver.completed.load() ||
+                    uint32_t(millis() - receiver.completedMs.load()) > 1000)
+                    return "Bus-Aufgabe nicht bereit.";
+                uint8_t previous = ledTestState.load();
+                if (previous == LedQueued || previous == LedRunning ||
+                    !ledTestState.compare_exchange_strong(previous, LedQueued))
+                    return "LED-Test läuft bereits.";
+                return "";
+            }
+
+            void ledTestStatus(JsonDocument &out) const {
+                const uint8_t value = ledTestState.load();
+                static const char *names[] = {"idle","queued","running","done","blocked","error"};
+                out["state"] = names[value];
+                out["busConnected"] = busConnected();
+                out["txPin"] = rs485_pin_txd;
+                out["rxPin"] = rs485_pin_rxd;
+                out["txBytes"] = ledTestBytes.load();
+                out["rxBytes"] = ledTestRxBytes.load();
+                out["durationMs"] = 3000;
+            }
+
+            void receiverStatus(JsonDocument &out) const {
+                const auto &d = mb.diagnostics;
+                const uint32_t now = millis();
+                const uint32_t calls = d.calls.load(), completed = d.completed.load();
+                const uint32_t bytes = d.bytes.load();
+                const uint32_t started = d.startedMs.load(), finished = d.completedMs.load();
+                JsonObject receiver = out["receiver"].to<JsonObject>();
+                receiver["taskCreated"] = modBusTask != nullptr;
+                receiver["ledTestActive"] = ledTestState.load() == LedRunning;
+                receiver["taskCalls"] = calls;
+                receiver["taskCompleted"] = completed;
+                receiver["taskBusy"] = calls != completed;
+                if (calls) receiver["taskStartedAgeMs"] = uint32_t(now - started);
+                if (completed) receiver["taskCompletedAgeMs"] = uint32_t(now - finished);
+                receiver["bytes"] = bytes;
+                if (bytes) receiver["lastByteAgeMs"] = uint32_t(now - d.lastByteMs.load());
+                receiver["frames"] = d.frames.load();
+                receiver["crcErrors"] = d.crcErrors.load();
+                receiver["shortFrames"] = d.shortFrames.load();
+                receiver["oversizedFrames"] = d.oversizedFrames.load();
+                receiver["foreignFrames"] = d.foreignFrames.load();
+                receiver["readErrors"] = d.readErrors.load();
+                receiver["allocationErrors"] = d.allocationErrors.load();
+                receiver["uartOverflows"] = uartOverflows.load();
+                receiver["uartParityErrors"] = uartParityErrors.load();
+                receiver["uartFrameErrors"] = uartFrameErrors.load();
             }
 
             /**
@@ -467,6 +541,8 @@
              * Helper to set next Command and *not* skip Current Command before end was sent
              */
             void setCommand(bool cond, const HoermannCommand *command) {
+                const uint8_t test = ledTestState.load();
+                if (test == LedQueued || test == LedRunning) return;
                 if (cond) {
                     if (nextCommand != nullptr) {
                         ESP_LOGW(TAG_HCI, "Last Command was not yet fetched by modbus!");
@@ -522,7 +598,51 @@
             }
 
         private:
-            ModbusRTU mb;                                  // ModbusRTU instance, the man behind the curtain
+            enum LedState : uint8_t { LedIdle, LedQueued, LedRunning, LedDone, LedBlocked, LedError };
+            std::atomic<uint8_t> ledTestState{LedIdle};
+            std::atomic<uint32_t> ledTestBytes{0}, ledTestRxBytes{0};
+            uint32_t ledTestStarted = 0, ledNextPulse = 0, ledRxBaseline = 0;
+
+            void processLedTest() {
+                uint8_t test = ledTestState.load();
+                if (test != LedQueued && test != LedRunning) return;
+                const uint32_t now = millis();
+                if (test == LedQueued) {
+                    ledTestBytes.store(0);
+                    ledTestRxBytes.store(0);
+                    // Repeat the connection check in the UART-owning task.
+                    if (busConnected() || RS485.available()) {
+                        ledTestState.store(LedBlocked);
+                        return;
+                    }
+                    ledRxBaseline = mb.diagnostics.bytes.load();
+                    ledTestStarted = ledNextPulse = now;
+                    ledTestState.store(LedRunning);
+                }
+                const uint32_t received = mb.diagnostics.bytes.load() - ledRxBaseline;
+                ledTestRxBytes.store(received);
+                // Abort before another pulse if traffic or converter echo arrives.
+                if (busConnected() || received || RS485.available()) {
+                    ledTestState.store(LedBlocked);
+                    return;
+                }
+                if (uint32_t(now - ledTestStarted) >= 3000) {
+                    ledTestState.store(LedDone);
+                    return;
+                }
+                if (int32_t(now - ledNextPulse) < 0) return;
+                uint8_t pattern[64];
+                memset(pattern, 0x55, sizeof(pattern));
+                const size_t sent = RS485.write(pattern, sizeof(pattern));
+                RS485.flush();
+                ledTestBytes.fetch_add(sent);
+                ledNextPulse = now + 250;
+                if (sent != sizeof(pattern)) ledTestState.store(LedError);
+            }
+
+            std::atomic<uint32_t> uartOverflows{0}, uartParityErrors{0}, uartFrameErrors{0};
+            bool busWasPresent = false;
+            HcpModbusRTU mb;                                  // ModbusRTU instance, the man behind the curtain
             const HoermannCommand *nextCommand = nullptr;  // Next Command to transmit
             unsigned long commandWrittenOn = 0;            // When was last command written (wait 100ms before end of command is transmitted)
         };

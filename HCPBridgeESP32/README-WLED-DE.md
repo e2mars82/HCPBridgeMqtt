@@ -1,4 +1,27 @@
-# HCP Bridge mit WLED und Ablaufeditor - Version 2.0.2
+# HCP Bridge mit WLED und Ablaufeditor - Version 2.1.1
+
+## Mehrere WLED-Geräte und Zeitsteuerung
+
+Im Drei-Balken-Menü unter **WLED-Geräte** lassen sich bis zu acht WLED-Controller mit Namen und IPv4-Adresse anlegen. Das **Standardgerät** wird von älteren Blöcken und Blöcken ohne feste Auswahl verwendet. Jeder WLED-Lese-, /win-, Preset-, HTTP- und JSON-Schreibblock hat nun eine eigene Geräteauswahl. Bestehende Ein-Gerät-Konfigurationen werden automatisch übernommen. Namen/IPs können geändert werden, ohne die Blockzuordnung zu verlieren. Variablen gelten für den gesamten Ablauf; für mehrere gesicherte Presets daher verschiedene Variablen verwenden.
+
+Unter **Zeit & Sonne** NTP-Server und Zeitzone einstellen. Für Sonnenereignisse zusätzlich Standort aktivieren, Breitengrad und Längengrad eintragen. Nord/Ost sind positiv. **Übernehmen und speichern** speichert alles zusammen mit dem Ablauf dauerhaft. Nach Neustart werden Geräte, Standort, Zeitzone und Programme wieder geladen.
+
+Neue Trigger direkt aus der Palette ziehen oder im Trigger-Block auswählen:
+
+- **NTP-Uhrzeit:** lokale Uhrzeit und Wochentage.
+- **NTP-Zeitintervall:** 1 bis 1440 Minuten, an UTC/Unix-Zeit ausgerichtet. 15 Minuten löst zur Viertelstunde aus; 1440 Minuten bedeutet täglich um 00:00 UTC.
+- **Sonnenaufgang / Sonnenuntergang:** Wochentage und Versatz −720 bis +720 Minuten. Beispiel: −30 startet 30 Minuten vorher. Wochentage beziehen sich auf das Datum des Sonnenereignisses, auch wenn der Versatz über Mitternacht geht.
+- Der bisherige **Zeitintervall seit Start** bleibt unabhängig von NTP erhalten.
+
+Zeit-/Sonnentrigger warten auf eine NTP-Antwort seit dem aktuellen Start. Uhrzeit und heutige Sonnenzeiten stehen im Einstellungsfenster. Sommer-/Winterzeit werden nach der gewählten Zeitzone berücksichtigt. Eine beim Zeitwechsel ausfallende Uhrzeit wird übersprungen; eine wiederholte Uhrzeit löst pro laufender Konfiguration höchstens einmal aus. Nach Neustart, Speichern oder längeren Zeitsprüngen werden vergangene Aktionen nicht nachgeholt; normale Verzögerungen bis 90 Sekunden werden einmal nachgeholt. Die Duplikaterkennung liegt im RAM. Bei deaktiviertem Ablauf oder ohne WLAN laufen diese Trigger nicht.
+
+Sonnenzeiten berechnet die Bridge näherungsweise nach [NOAA](https://gml.noaa.gov/grad/solcalc/solareqns.PDF). Bei Polartag/-nacht wird ein nicht vorhandenes Ereignis ausgelassen. Kein zusätzlicher Onlinedienst und kein geöffnetes Browserfenster sind erforderlich. Nach einem Stromausfall muss NTP zunächst erreichbar sein.
+
+Beispiel: [multi-wled-sun-time.json](examples/multi-wled-sun-time.json). Es ist deaktiviert und enthält Beispiel-IP-Adressen und den Standort Berlin; vor dem Aktivieren anpassen.
+
+![Zeit und Standort](../Doc/Images/webui-time-settings.png)
+![Sonnen-Trigger](../Doc/Images/webui-solar-trigger.png)
+
 
 Diese Erweiterung basiert auf dem bereitgestellten ZIP von HCPBridgeMqtt (Gifford47). Das PlatformIO-Projekt liegt in diesem Ordner. Die ursprüngliche Lizenz und die Hardware-/Busimplementierung sind enthalten.
 
@@ -66,7 +89,7 @@ Abläufe und IP werden im nichtflüchtigen ESP32-Speicher abgelegt und bleiben n
 
 Seit Version 2.0.2 werden Tor-Zustandswechsel direkt beim Dekodieren erfasst und gepuffert. Ein erster statischer Zustand erzeugt keine vermeintliche Bewegung; ein erster tatsächlich gemeldeter Bewegungszustand kann den passenden Trigger auslösen. Lichtänderungen werden weiterhin ungefähr alle 250 ms beobachtet. Einzelheiten und Grenzen stehen im Abschnitt zu Version 2.0.2.
 
-Maximal 24 Blöcke, 48 Verbindungen, 16 wartende Schritte, eine Stunde Wartezeit und mindestens eine Sekunde Timerintervall. Kreise und doppelte Verbindungen werden beim Speichern abgewiesen. Wiederholungen sind mit Zeitintervall-Triggern möglich. JSON-Schreibdaten sind auf 1024 Zeichen, HTTP-Parameter auf 512 Zeichen begrenzt. WLED-Statusantworten sind auf 8192 Byte begrenzt (auch bei Chunked-Übertragung); weitergereichte Statusdaten sind auf 4096 Byte begrenzt. Bei großen Segmentkonfigurationen kann die Statusabfrage diese Grenzen überschreiten.
+Maximal 32 Blöcke, 48 Verbindungen, 16 wartende Schritte, eine Stunde Wartezeit und mindestens eine Sekunde Timerintervall. Kreise und doppelte Verbindungen werden beim Speichern abgewiesen. Wiederholungen sind mit Zeitintervall-Triggern möglich. JSON-Schreibdaten sind auf 1024 Zeichen, HTTP-Parameter auf 512 Zeichen begrenzt. WLED-Statusantworten sind auf 8192 Byte begrenzt (auch bei Chunked-Übertragung); weitergereichte Statusdaten sind auf 4096 Byte begrenzt. Bei großen Segmentkonfigurationen kann die Statusabfrage diese Grenzen überschreiten.
 
 HTTP läuft in einer separaten Aufgabe mit niedriger Priorität; Buskommunikation und MQTT werden dadurch nicht auf eine HTTP-Antwort warten gelassen. Verbindungs- und Lese-Timeout betragen je 750 ms. Fehler beenden den betroffenen Zweig, ohne automatische Wiederholung eines möglicherweise bereits ausgeführten Befehls. Der letzte HTTP-Status und die Zahl wartender Schritte erscheinen unter der Blockpalette. Während einer Anfrage kann Speichern kurz „Beschäftigt“ melden; dann erneut versuchen.
 
@@ -141,7 +164,7 @@ Die bisherigen Ablaufdateien ohne Variablen sind weiterhin nutzbar. Export enth�
 
 Auf der laufenden Bridge lieferte `/api/flows/status` dieselbe Antwort wie `/api/flows`: die Konfiguration statt Laufzeitwerten. Die bisher implizite URL-Erkennung des Webservers ordnete Unterpfade dem übergeordneten Konfigurationspfad zu. Alle eigenen Routen verwenden jetzt ausdrücklich `AsyncURIMatcher::exact`. Auch POST-Routen für manuellen Trigger, WLED-Abfrage und Sprache werden getrennt behandelt.
 
-Die XML-Feldliste hat zusätzlich einen eigenen Abfragestatus unter GET/POST `/api/flows/win`, Anfrage-IDs, Wiederholungen bei kurzzeitigem HTTP 503 und sichtbare Fehler. Sie hängt nicht mehr vom allgemeinen Drei-Sekunden-Statuspoll ab. Die reine XML-Verarbeitung wurde am PC mit der echten Antwort von WLED `192.168.179.60` geprüft. Es wurden dabei keine Presets verändert.
+Die XML-Feldliste hat zusätzlich einen eigenen Abfragestatus unter GET/POST `/api/flows/win`, Anfrage-IDs, Wiederholungen bei kurzzeitigem HTTP 503 und sichtbare Fehler. Sie hängt nicht mehr vom allgemeinen Drei-Sekunden-Statuspoll ab. Die XML-Verarbeitung kann am PC mit den synthetischen Beispieldaten unter `tests/fixtures/` geprüft werden.
 
 ### Variablen und Einstellungen
 
@@ -209,6 +232,11 @@ Die Datei ist zum Prüfen nach dem Import zunächst deaktiviert. Das laufende Ge
 
 ### Build und Prüfung
 
-Die Firmware bleibt Version 2.0.2. Es wurde wie gewünscht keine ESP32-Firmware kompiliert oder geflasht. Die eingebetteten Webdateien und Sprachdateien wurden ohne Compiler erzeugt. Browserprüfungen und isolierte PC-Tests sind in VALIDIERUNG.md beschrieben.
+Es wurde wie gewünscht keine ESP32-Firmware kompiliert oder geflasht. Die eingebetteten Webdateien und Sprachdateien wurden ohne Compiler erzeugt. Browserprüfungen und isolierte PC-Tests sind in VALIDIERUNG.md beschrieben.
 
 Zusätzlich korrigiert: Die bisherige Hilfsfunktion für `/statush` lehnte mit `responseAge() > 0` gerade frisch empfangene Pakete im Alter von null Sekunden ab. Sie akzeptiert nun bei gültigem Bus Alter 0 bis unter 3 Sekunden. Diese Inkonsistenz betraf den Hilfsstatus-Endpunkt; sie erklärt allein nicht ein gleichzeitiges Fehlen von Öffnungsdaten in allen Ausgabepfaden.
+
+
+## Hotspot-Passwort
+
+Das Standardpasswort des Hotspots `HCPBRIDGE` wurde von `gifford47` auf `GaragenKind#2026` geändert. Name, Hotspot-Passwort und Fallback-Modus lassen sich unter **Einstellungen / WLAN / MQTT** anpassen. Bereits auf dem Controller gespeicherte Passwörter bleiben nach einem Firmware-Update erhalten; der neue Standard gilt, wenn kein eigenes Passwort gespeichert ist.

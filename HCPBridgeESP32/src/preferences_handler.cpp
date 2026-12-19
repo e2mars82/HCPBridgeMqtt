@@ -144,7 +144,10 @@ void PreferenceHandler::saveConf(JsonDocument& doc) {
     };
 
     if (saveBasic) {
-        preferences->putBool(preference_wifi_ap_mode, checkbox(preference_wifi_ap_mode));
+        if (doc[preference_ap_policy].isNull()) {
+            preferences->putBool(preference_wifi_ap_mode, checkbox(preference_wifi_ap_mode));
+            preferences->remove(preference_ap_policy);
+        }
         preferences->putBool(preference_debug_enabled, checkbox(preference_debug_enabled));
         preferences->putBool(preference_wifi_best_ap, checkbox(preference_wifi_best_ap));
     }
@@ -163,6 +166,8 @@ void PreferenceHandler::saveConf(JsonDocument& doc) {
     }
 
     if (saveSensor) {
+        preferences->putBool(preference_sensor_aht20_enabled, checkbox(preference_sensor_aht20_enabled));
+        preferences->putBool(preference_sensor_bmp_enabled, checkbox(preference_sensor_bmp_enabled));
         preferences->putBool(preference_sensor_bme_enabled, !doc[preference_sensor_bme_enabled].isNull() && doc[preference_sensor_bme_enabled].as<String>() == "on");
         preferences->putBool(preference_sensor_ds18x20_enabled, !doc[preference_sensor_ds18x20_enabled].isNull() && doc[preference_sensor_ds18x20_enabled].as<String>() == "on");
         preferences->putBool(preference_sensor_dht22_enabled, !doc[preference_sensor_dht22_enabled].isNull() && doc[preference_sensor_dht22_enabled].as<String>() == "on");
@@ -190,7 +195,6 @@ void PreferenceHandler::saveConf(JsonDocument& doc) {
         }
     }
 
-    ESP.restart();
 }
 
 void PreferenceHandler::getConf(JsonDocument& conf) {
@@ -198,5 +202,8 @@ void PreferenceHandler::getConf(JsonDocument& conf) {
         const PrefDef& def = PREF_REGISTRY[i];
         if (def.group & PREF_GROUP_INTERNAL) continue;
         loadToJson(def, conf);
+    }
+    if (!conf[preference_ap_policy].as<String>().length()) {
+        conf[preference_ap_policy] = preferences->getBool(preference_wifi_ap_mode, AP_ACTIF) ? "always" : "off";
     }
 }

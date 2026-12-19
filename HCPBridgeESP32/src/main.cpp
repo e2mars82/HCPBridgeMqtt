@@ -1,3 +1,4 @@
+#include <atomic>
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Esp.h>
@@ -86,6 +87,8 @@ void IRAM_ATTR reset_button_change() {
 
 void disableAllSensors() {
     DBG_PRINTLN("Disabling all sensors...");
+    localPrefs->putBool(preference_sensor_aht20_enabled, false);
+    localPrefs->putBool(preference_sensor_bmp_enabled, false);
     localPrefs->putBool(preference_sensor_bme_enabled, false);
     localPrefs->putBool(preference_sensor_ds18x20_enabled, false);
     localPrefs->putBool(preference_sensor_dht22_enabled, false);
@@ -104,6 +107,39 @@ void resetPreferences() {
 // ============================================================================
 // WiFi
 // ============================================================================
+
+static std::atomic<bool> configRestartPending{false};
+static String apPolicy;
+static bool apNeedsStation = false;
+static bool apRunning = false;
+static uint32_t apOfflineSince = 0;
+static uint32_t apLastAttempt = 0;
+static bool apAttempted = false;
+
+static void updateAccessPoint() {
+    if (apPolicy == "off") return;
+    const uint32_t now = millis();
+    const bool stationOnline = WiFi.isConnected() && WiFi.localIP() != IPAddress(0, 0, 0, 0);
+    if (stationOnline) apOfflineSince = now;
+
+    const bool shouldRun = apPolicy == "always" ||
+        (apPolicy == "fallback" && (!apNeedsStation || (!stationOnline && now - apOfflineSince >= 30000)));
+    if (shouldRun == apRunning) return;
+    if (apAttempted && now - apLastAttempt < 1000) return;
+    apAttempted = true;
+    apLastAttempt = now;
+    if (shouldRun) {
+        String name = localPrefs->getString(preference_ap_ssid);
+        if (!name.length()) name = prefHandler.getPreferencesCache()->hostname;
+        String password = localPrefs->getString(preference_wifi_ap_password);
+        if (password.length() < 8 || password.length() > 63) password = AP_PASSWD;
+        apRunning = WiFi.softAP(name.c_str(), password.c_str(), 1, false, 4);
+        if (apRunning) DBG_PRINTLN("WIFI AP enabled");
+    } else if (WiFi.softAPdisconnect(true)) {
+        apRunning = false;
+        DBG_PRINTLN("WIFI AP disabled");
+    }
+}
 
 void connectToWifi() {
     if (localPrefs->getString(preference_wifi_ssid) != "") {
@@ -341,19 +377,14 @@ void setup() {
         reinterpret_cast<TimerCallbackFunction_t>(connectToWifi));
 
     WiFi.setHostname(prefHandler.getPreferencesCache()->hostname);
-    if (localPrefs->getBool(preference_wifi_ap_mode)) {
-        String apPass = localPrefs->getString(preference_wifi_ap_password);
-        if (apPass.length() < 8) {
-            apPass = AP_PASSWD;
-        }
-        WiFi.disconnect(true);
-        delay(300);
-        DBG_PRINTLN("WIFI AP enabled");
-        WiFi.mode(WIFI_AP_STA);
-        WiFi.softAP(prefHandler.getPreferencesCache()->hostname, apPass.c_str(), 1, false, 4);
-    } else {
-        WiFi.mode(WIFI_STA);
+    WiFi.mode(WIFI_STA);
+    apPolicy = localPrefs->getString(preference_ap_policy);
+    if (!apPolicy.length()) {
+        apPolicy = localPrefs->getBool(preference_wifi_ap_mode, AP_ACTIF) ? "always" : "off";
     }
+    apNeedsStation = localPrefs->getString(preference_wifi_ssid).length() > 0;
+    apOfflineSince = millis();
+    updateAccessPoint();
 
     WiFi.onEvent(WiFiEvent);
 
@@ -447,9 +478,33 @@ void setup() {
     server.on(AsyncURIMatcher::exact("/api/bus/log"), HTTP_GET, [](AsyncWebServerRequest *r) {
         if (!requireAuth(r)) return;
         uint32_t after = r->hasParam("after") ? strtoul(r->getParam("after")->value().c_str(), nullptr, 10) : 0;
-        JsonDocument d; busLog.json(d, after);
+        JsonDocument d; busLog.json(d, after); hoermannEngine->receiverStatus(d);
         auto response = r->beginResponseStream("application/json"); response->addHeader("Cache-Control", "no-store"); serializeJson(d, *response); r->send(response);
     });
+    server.on(AsyncURIMatcher::exact("/api/bus/led-test"), HTTP_GET, [](AsyncWebServerRequest *request) {
+        if (!requireAuth(request)) return;
+        JsonDocument status;
+        hoermannEngine->ledTestStatus(status);
+        auto response = request->beginResponseStream("application/json");
+        response->addHeader("Cache-Control", "no-store");
+        serializeJson(status, *response);
+        request->send(response);
+    });
+    auto ledTestHandler = new AsyncCallbackJsonWebHandler(AsyncURIMatcher::exact("/api/bus/led-test"),
+        [](AsyncWebServerRequest *request, JsonVariant &body) {
+        if (!requireAuth(request)) return;
+        if (!body.is<JsonObject>() || body["isolated"] != true) {
+            request->send(400, "text/plain", "A/B vor dem Test vom Torbus trennen.");
+            return;
+        }
+        const String error = hoermannEngine->requestLedTest();
+        if (error.length()) { request->send(409, "text/plain", error); return; }
+        request->send(202, "text/plain", "LED-Test vorgemerkt.");
+    });
+    ledTestHandler->setMethod(HTTP_POST);
+    ledTestHandler->setMaxContentLength(128);
+    server.addHandler(ledTestHandler);
+
     wledFlows.begin(server, requireAuth, [](JsonDocument &root) {
         root["doorstate"] = hoermannEngine->state->translatedState;
         root["valid"] = hoermannEngine->state->valid && hoermannEngine->state->responseAge() >= 0 && hoermannEngine->state->responseAge() < 3;
@@ -485,7 +540,10 @@ void setup() {
         root["state"] = hoermannEngine->state->state;
         root["busResponseAge"] = hoermannEngine->state->responseAge();
         root["lastModbusRespone"] = hoermannEngine->state->lastModbusRespone;
+        hoermannEngine->receiverStatus(root);
         root["swversion"] = HA_VERSION;
+        root["sensorError"] = sensorManager.getLastError();
+        wledFlows.addOverviewTime(root);
 
         JsonObject sensors = root["sensors"].to<JsonObject>();
         sensorManager.toStatusJson(sensors);
@@ -551,6 +609,7 @@ void setup() {
         root["mqttstatus"] = mqttHandler.getClient().connected();
         root["restart_reason"] = esp_reset_reason();
         root["swversion"] = HA_VERSION;
+        root["sensorError"] = sensorManager.getLastError();
         #ifdef BUILD_ENV
         root["buildenv"] = BUILD_ENV;
         #else
@@ -592,15 +651,34 @@ void setup() {
         request->send(response);
     });
 
-    server.onRequestBody([](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+    auto configHandler = new AsyncCallbackJsonWebHandler(AsyncURIMatcher::exact("/config"),
+        [](AsyncWebServerRequest *request, JsonVariant &body) {
         if (!requireAuth(request)) return;
-        if (request->url() == "/config") {
-            JsonDocument doc;
-            deserializeJson(doc, data);
-            prefHandler.saveConf(doc);
-            request->send(200, "text/plain", "OK");
+        if (!body.is<JsonObject>()) {
+            request->send(400, "text/plain", "Invalid configuration");
+            return;
         }
+        JsonDocument doc;
+        doc.set(body);
+        if (!doc[preference_gd_id].isNull() && !doc[preference_ap_policy].isNull()) {
+            const String mode = doc[preference_ap_policy].as<String>();
+            const String name = doc[preference_ap_ssid] | "";
+            const String password = doc[preference_wifi_ap_password] | "*";
+            const String station = doc[preference_wifi_ssid] | "";
+            if ((mode != "fallback" && mode != "off" && mode != "always") ||
+                name.length() > 32 || (password != "*" && (password.length() < 8 || password.length() > 63)) ||
+                (mode == "off" && !station.length())) {
+                request->send(400, "text/plain", "Invalid hotspot settings");
+                return;
+            }
+        }
+        prefHandler.saveConf(doc);
+        request->send(200, "text/plain", "OK");
+        configRestartPending.store(true);
     });
+    configHandler->setMethod(HTTP_POST);
+    configHandler->setMaxContentLength(4096);
+    server.addHandler(configHandler);
 
     server.on(AsyncURIMatcher::exact("/reset"), HTTP_GET, [](AsyncWebServerRequest *request) {
         if (!requireAuth(request)) return;
@@ -630,6 +708,11 @@ void setup() {
 
 void loop() {
     ElegantOTA.loop();
+    updateAccessPoint();
+    if (configRestartPending.exchange(false)) {
+        delay(500);
+        ESP.restart();
+    }
 
     if (sensorDisableTriggered) {
         sensorDisableTriggered = false;

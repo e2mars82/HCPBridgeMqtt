@@ -12,7 +12,7 @@
     #define DBG_PRINTF(...)   do { if (debugEnabled) serialDebug.printf(__VA_ARGS__); } while(0)
 
     // Please change on every new firmware builds!
-    inline const char *HA_VERSION = "2.0.2";
+    inline const char *HA_VERSION = "2.1.3";
 
     // WIFI Hostname
     inline const char HOSTNAME[]   = "HCPBRIDGE";
@@ -21,7 +21,7 @@
     inline const bool AP_ACTIF = (bool)true;
     inline const char* STA_SSID   = "";
     inline const char* STA_PASSWD = "";
-    inline const char* AP_PASSWD = "gifford47";
+    inline const char* AP_PASSWD = "GaragenKind#2026";
     inline const char* WWW_USER = "admin";
     inline const char* WWW_PASSWD = "";
 

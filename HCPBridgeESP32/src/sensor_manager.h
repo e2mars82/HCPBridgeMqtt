@@ -6,6 +6,8 @@
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BME280.h>
+#include <Adafruit_BMP280.h>
+#include "aht20_sensor.h"
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <DHT.h>
@@ -78,6 +80,8 @@ public:
     void toStatusJson(JsonObject& sensors);
 
     // Sensor status queries
+    SensorStatus getAht20Status() const { return _aht20Status; }
+    SensorStatus getBmpStatus() const { return _bmpStatus; }
     SensorStatus getBmeStatus() const { return _bmeStatus; }
     SensorStatus getDs18x20Status() const { return _ds18x20Status; }
     SensorStatus getHcsr04Status() const { return _hcsr04Status; }
@@ -128,6 +132,8 @@ private:
 
     // Init functions (called in begin() for enabled sensors)
     bool initBme(Preferences* prefs);
+    bool initBmp(Preferences* prefs);
+    bool initAht20(Preferences* prefs);
     bool initDs18x20(Preferences* prefs);
     bool initDht22(Preferences* prefs);
     bool initHcsr04(Preferences* prefs);
@@ -136,6 +142,8 @@ private:
 
     // Poll functions
     void pollBme();
+    void pollBmp();
+    void pollAht20();
     void pollDs18x20();
     void pollDht22();
     void pollHcsr04();
@@ -146,6 +154,8 @@ private:
     void updateDataStrings();
 
     // Sensor states
+    SensorStatus _aht20Status = SensorStatus::NOT_CONFIGURED;
+    SensorStatus _bmpStatus = SensorStatus::NOT_CONFIGURED;
     SensorStatus _bmeStatus = SensorStatus::NOT_CONFIGURED;
     SensorStatus _ds18x20Status = SensorStatus::NOT_CONFIGURED;
     SensorStatus _hcsr04Status = SensorStatus::NOT_CONFIGURED;
@@ -154,6 +164,8 @@ private:
     SensorStatus _mq4Status = SensorStatus::NOT_CONFIGURED;
 
     // Fail counters
+    int _aht20FailCount = 0;
+    int _bmpFailCount = 0;
     int _bmeFailCount = 0;
     int _ds18x20FailCount = 0;
     int _dht22FailCount = 0;
@@ -163,6 +175,8 @@ private:
     // Sensor hardware
     TwoWire _i2cBme = TwoWire(0);
     Adafruit_BME280 _bme;
+    Adafruit_BMP280 _bmp{&_i2cBme};
+    Aht20Sensor _aht20;
     int _i2cSdaPin = 0;
     int _i2cSclPin = 0;
 
@@ -183,6 +197,10 @@ private:
     int _mq4DigitalPin = 0;
 
     // Sensor values
+    float _aht20Temp = -99.99f, _aht20LastTemp = -99.99f;
+    float _aht20Hum = -99.99f, _aht20LastHum = -99.99f;
+    float _bmpTemp = -99.99f, _bmpLastTemp = -99.99f;
+    float _bmpPres = -99.99f, _bmpLastPres = -99.99f;
     float _bmeTemp = -99.99, _bmeLastTemp = -99.99;
     float _bmeHum = -99.99, _bmeLastHum = -99.99;
     float _bmePres = -99.99, _bmeLastPres = -99.99;

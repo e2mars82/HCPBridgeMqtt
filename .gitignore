@@ -8,3 +8,8 @@ configTest.h
 CMakeLists.txt
 dependencies.lock
 sdkconfig.m5stack-stamps3
+
+# Generated caches and test screenshots
+__pycache__/
+*.pyc
+HCPBridgeESP32/tests/*.png

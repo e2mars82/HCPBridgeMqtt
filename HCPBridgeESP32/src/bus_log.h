@@ -7,7 +7,7 @@
 
 class BusLog {
 public:
-    enum Kind : uint8_t { REQUEST, POSITION, STATE, LAMP, UNKNOWN_STATE, MQTT_QUEUED, MQTT_FAILED, REGISTER };
+    enum Kind : uint8_t { REQUEST, POSITION, STATE, LAMP, UNKNOWN_STATE, MQTT_QUEUED, MQTT_FAILED, REGISTER, BUS_LOST, BUS_RESTORED, BUS_TASK_ERROR };
     struct Entry { uint32_t sequence, ms; uint16_t address, oldValue, value, extra; int16_t currentPercent, targetPercent; uint8_t kind, state, flags, function; };
     static constexpr size_t Capacity = 512;
 private:
@@ -41,7 +41,7 @@ public:
         for (const Entry &e : copy) {
             if (e.sequence <= after || added >= limit) continue;
             ++added; JsonObject row = rows.add<JsonObject>();
-            static const char *names[] = {"request","position","state","lamp","unknown_state","mqtt_queued","mqtt_failed","register"};
+            static const char *names[] = {"request","position","state","lamp","unknown_state","mqtt_queued","mqtt_failed","register","bus_lost","bus_restored","bus_task_error"};
             row["sequence"] = e.sequence; row["ms"] = e.ms; row["event"] = names[e.kind];
             char hex[7]; snprintf(hex,sizeof(hex),"0x%04X",e.address); row["register"] = hex;
             snprintf(hex,sizeof(hex),"0x%04X",e.oldValue); row["previousRaw"] = hex;

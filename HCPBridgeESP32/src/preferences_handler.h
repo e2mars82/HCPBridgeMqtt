@@ -27,6 +27,8 @@
 #define preference_mqtt_password "mqtt_pass"
 
 // WiFi
+#define preference_ap_policy "wifi_ap_policy"
+#define preference_ap_ssid "wifi_ap_ssid"
 #define preference_wifi_ap_mode "wifi_ap_enabled"
 #define preference_wifi_ssid "wifi_ssid"
 #define preference_wifi_password "wifi_pass"
@@ -53,6 +55,8 @@
 #define preference_gs_gas_alarm "sen_gas_alarm"
 
 // Sensor enable flags (manual selection via WebUI)
+#define preference_sensor_aht20_enabled "sen_aht20_en"
+#define preference_sensor_bmp_enabled "sen_bmp_en"
 #define preference_sensor_bme_enabled "sen_bme_en"
 #define preference_sensor_ds18x20_enabled "sen_ds18_en"
 #define preference_sensor_dht22_enabled "sen_dht_en"
@@ -153,6 +157,8 @@ static const PrefDef PREF_REGISTRY[] = {
     {preference_gd_id,              PrefType::STRING, false,  PREF_GROUP_BASIC,    DEVICE_ID,      0,              0.0,        false},
     {preference_gd_name,            PrefType::STRING, false,  PREF_GROUP_BASIC,    DEVICENAME,     0,              0.0,        false},
     {preference_hostname,           PrefType::STRING, false,  PREF_GROUP_BASIC,    HOSTNAME,       0,              0.0,        false},
+    {preference_ap_policy, PrefType::STRING, false, PREF_GROUP_BASIC, "", 0, 0.0, false},
+    {preference_ap_ssid, PrefType::STRING, false, PREF_GROUP_BASIC, "", 0, 0.0, false},
     {preference_wifi_ap_mode,       PrefType::BOOL,   false,  PREF_GROUP_BASIC,    "",             0,              0.0,        AP_ACTIF},
     {preference_wifi_ssid,          PrefType::STRING, false,  PREF_GROUP_BASIC,    STA_SSID,       0,              0.0,        false},
     {preference_wifi_password,      PrefType::STRING, true,   PREF_GROUP_BASIC,    STA_PASSWD,     0,              0.0,        false},
@@ -167,6 +173,8 @@ static const PrefDef PREF_REGISTRY[] = {
 
     // === Sensor Config (WebUI sensor tab) ===
     // Enable flags
+    {preference_sensor_aht20_enabled, PrefType::BOOL, false, PREF_GROUP_SENSOR, "", 0, 0.0, false},
+    {preference_sensor_bmp_enabled, PrefType::BOOL, false, PREF_GROUP_SENSOR, "", 0, 0.0, false},
     {preference_sensor_bme_enabled,   PrefType::BOOL, false,  PREF_GROUP_SENSOR,   "",             0,              0.0,        false},
     {preference_sensor_ds18x20_enabled,PrefType::BOOL, false, PREF_GROUP_SENSOR,   "",             0,              0.0,        false},
     {preference_sensor_dht22_enabled, PrefType::BOOL,  false,  PREF_GROUP_SENSOR,   "",             0,              0.0,        false},

@@ -1,4 +1,16 @@
+# 2.1.1
+
+- Add typed AND, OR and if–then blocks and the NTP date range trigger.
+
+# 2.1.0
+
+- Configure the bridge hotspot as off, fallback, or always on, with a custom SSID and password.
+
 # 2.0.2
+
+- Add up to eight named WLED devices with per-block targets and migration of existing single-device flows.
+- Add persisted NTP/time-zone/location settings and daily, UTC-aligned interval, sunrise and sunset triggers with weekdays and offsets.
+- Add synchronization/solar status, dedicated trigger palette entries, DE/EN translations and isolated regression tests.
 
 - Fix API prefix shadowing with explicit exact URI matching on all own routes.
 - Add isolated WLED read request/results, busy retries, error messages and the recorded real-device XML fixture.

@@ -1,6 +1,6 @@
 # HCPBridgeMqtt — WLED automation, MQTT & Home Assistant
 
-**Version 2.0.2** · ESP32 / HCP2 · Local web UI · Deutsch / English
+**Version 2.1.3** · ESP32 / HCP2 · Local web UI · Deutsch / English
 
 Control a Hörmann garage door, automate WLED presets and inspect bus activity from the ESP32's web interface.
 
@@ -20,6 +20,7 @@ Control a Hörmann garage door, automate WLED presets and inspect bus activity f
 - [Build with PlatformIO](#build-with-platformio)
 - [Web Interface](#web-interface)
 - [WLED automation](#wled-automation)
+- [Time and solar triggers](#time-and-solar-triggers)
 - [Block-based flow editor](#block-based-flow-editor)
 - [Typed variables and preset input](#typed-variables-and-preset-input)
 - [Bus log and serial diagnostics](#bus-log-and-serial-diagnostics)
@@ -45,11 +46,11 @@ Control a Hörmann garage door, automate WLED presets and inspect bus activity f
 3. Power on the motor control board and run a BUS scan (see **Installation**).
 4. Connect to the device hotspot or your Wi-Fi and open the web interface (details below).
 5. Open the **three-bar menu at the top left** to configure Wi-Fi, MQTT, sensors and I/O.
-6. For lighting automation, configure the WLED IPv4 address, create a flow and save it. Flows execute on the bridge with the browser closed.
+6. For lighting automation, configure one or more WLED devices, create a flow and save it. Flows execute on the bridge with the browser closed.
 
 Configuration and flow definitions are stored on the ESP32. Diagnostic logs are RAM buffers and are lost on restart.
 
-If you just want to test: connect to hotspot `HCPBRIDGE` / password `gifford47`, open the web UI and set your MQTT broker.
+If you just want to test: connect to hotspot `HCPBRIDGE` / password `GaragenKind#2026`, open the web UI and set your MQTT broker.
 
 ---
 
@@ -93,10 +94,12 @@ Replace `esp32` with your environment. Pin defaults and hardware options depend 
 - OTA Updates
 - First-use hotspot (for out-of-the-box Wi-Fi setup)
 - Board-specific ESP32 and ESP32-S3 environments listed above
-- Optional external sensors (DS18x20, BME280, DHT22, HC-SR04, HC-SR501, MQ4)
+- Optional external sensors (DS18x20, BME280, BMP280, AHT20, DHT22, HC-SR04, HC-SR501, MQ4)
 - Optional digital inputs (wall button) and outputs (relay module) on the prebuilt PCBs
 - Efficient MQTT traffic (only publish on state change)
 - Support multiple HCP Bridges for several doors
+- Up to eight named WLED devices, selected individually on each HTTP/JSON block
+- NTP time-of-day and UTC-aligned interval triggers, sunrise/sunset with offsets and weekdays
 - WLED HTTP preset calls and JSON state access
 - Drag-and-drop flow editor with triggers, conditions, delays and connected blocks
 - Typed `string`, `int` and `bool` variables, live values and optional persistence
@@ -124,7 +127,9 @@ See also: [Getting started prebuild PCBs](https://github.com/Gifford47/HCPBridge
 
 ## Web Interface
 To access the web interface, first connect to the device’s automatic Wi-Fi hotspot.
-By default, the hotspot is named **`HCPBRIDGE`** and secured with the password **`gifford47`**.
+By default, the hotspot is named **`HCPBRIDGE`** and secured with the password **`GaragenKind#2026`**.
+
+The default hotspot password has changed from `gifford47` to `GaragenKind#2026`. Configure the hotspot name, password and fallback mode under **Settings / WLAN / MQTT**. Previously saved settings remain in effect after a firmware update; the new default applies when no custom password is stored.
 
 Once connected, open a web browser and go to:
 **http://[deviceip]**
@@ -143,9 +148,9 @@ For performing OTA (Over-The-Air) updates, authentication uses a different set o
 
 ### Navigation and settings overlays
 
-The **three-bar menu at the top left** provides access to Wi-Fi/MQTT/device settings, sensors, inputs and outputs, expert settings, WLED connection, the flow editor, variables, bus log, serial diagnostics, language and system/firmware information.
+The **three-bar menu at the top left** provides access to Wi-Fi/MQTT/device settings, sensors, inputs and outputs, expert settings, WLED devices, time/location settings, the flow editor, variables, bus log, serial diagnostics, language and system/firmware information.
 
-Configuration panels open as separate overlays. They are no longer appended below the garage overview. Wi-Fi/MQTT, sensor, I/O and expert forms retain their **Save & Restart** buttons. WLED connection and flow changes are applied together with **Save** in the editor, without restarting the bridge.
+Configuration panels open as separate overlays. They are no longer appended below the garage overview. Wi-Fi/MQTT, sensor, I/O and expert forms retain their **Save & Restart** buttons. WLED device, time/location and flow changes are applied together with **Save** in the editor, without restarting the bridge.
 
 ![Shared configuration menu](Doc/Images/webui-menu.png)
 
@@ -155,10 +160,13 @@ Configuration panels open as separate overlays. They are no longer appended belo
 
 ## WLED automation
 
-1. Open **WLED connection / WLED-Verbindung** in the menu.
-2. Enter the IPv4 address of the separate WLED controller.
-3. Enable the flow engine and close the settings overlay.
-4. Open the flow editor, configure triggers and actions, then click **Save**.
+1. Open **WLED devices / WLED-Geräte** in the menu.
+2. Add up to eight devices with a name and IPv4 address, then select the default device.
+3. Enable the flow engine and click **Apply and save**.
+4. Select a target device in each WLED block, or keep **Default device**.
+5. Configure triggers and actions, then click **Save** in the editor.
+
+Existing single-device configurations are migrated automatically. Old blocks retain the original device through the default selection. Device IDs remain stable when their name or address changes. A referenced device cannot be removed until its block selections are changed; changing the default intentionally retargets blocks that use the default. Requests run sequentially on the worker. Variables remain shared across the flow, so use separate names when retaining state from multiple devices.
 
 ![WLED connection settings](Doc/Images/webui-wled-connection.png)
 
@@ -176,7 +184,7 @@ Use **PL** to apply a preset. **PS** in an HTTP write command saves a preset ins
 
 ### Read individual WLED values
 
-In **WLED /win → variables**, add a mapping for each XML field, its zero-based index and its target variable. **Show current WLED fields** reads the saved WLED address and displays the values actually returned by that device.
+In **WLED /win → variables**, add a mapping for each XML field, its zero-based index and its target variable. **Show current WLED fields** reads the saved device selected in that block and displays the values actually returned by that device.
 
 | XML field | Index | Example variable type |
 |---|---|---|
@@ -195,6 +203,28 @@ Mappings are validated before their variables are updated together. A missing fi
 
 ---
 
+## Time and solar triggers
+
+Open **Time & sun / Zeit & Sonne** from the three-bar menu. Set the NTP server (default `pool.ntp.org`) and time zone. For solar triggers, enable location and enter latitude (north positive) and longitude (east positive). Save the settings with the flow. The chosen zone applies automatic daylight-saving rules. The panel displays synchronization status, local time and today's unshifted sunrise/sunset.
+
+| Trigger | Settings and behavior |
+|---|---|
+| NTP time of day | Local `HH:MM` and selected weekdays |
+| NTP interval | Every 1–1440 minutes, aligned to Unix/UTC interval boundaries; 15 minutes means quarter hours |
+| Sunrise / sunset | Selected weekdays and −720 to +720 minute offset; negative runs earlier |
+| Interval since startup | Existing uptime timer, independent of NTP; 1000–3600000 ms |
+
+Drag a dedicated time/solar trigger from the palette, or select its event on an ordinary Trigger block. For example, connect **Sunset (−30 min)** to one preset block for the garage and another preset block for the garden. An importable, disabled two-device example is in [multi-wled-sun-time.json](HCPBridgeESP32/examples/multi-wled-sun-time.json).
+
+![Time and location settings](Doc/Images/webui-time-settings.png)
+![Sunset trigger and device selection](Doc/Images/webui-solar-trigger.png)
+
+NTP time and solar triggers start only after an NTP reply has synchronized the clock in the current boot. They require enabled flows and Wi-Fi. Restart, configuration save, disabled flows and clock jumps greater than 90 seconds establish a new baseline; missed actions are not replayed. Normal worker delays up to 90 seconds are caught up once. Repeated clock times during daylight-saving changes do not fire a daily trigger twice within the same running configuration; nonexistent spring-forward times are skipped. Deduplication is held in RAM, not flash.
+
+Solar offsets can cross midnight; weekday selection refers to the original solar event's date. At polar locations without a sunrise or sunset that event is skipped. Solar times are local calculations using the approximate [NOAA equations](https://gml.noaa.gov/grad/solcalc/solareqns.PDF), not weather observations. Settings persist in NVS and are included in flow JSON exports.
+
+---
+
 ## Block-based flow editor
 
 Open **Flow editor / Ablaufeditor** from the menu. Drag blocks from the left palette onto the canvas or click a palette item to add it. Drag a block to move it and select it to edit its properties on the right.
@@ -205,7 +235,7 @@ To connect blocks, click the right output and then a left input. For conditions,
 
 Available blocks:
 
-- **Trigger:** door state changes, door light on/off, startup, time interval or manual trigger.
+- **Trigger:** door state changes, door light on/off, startup, uptime interval, manual, NTP time-of-day, NTP interval, sunrise or sunset.
 - **Read bridge status:** door, light, configured sensors and I/O values under `bridge`.
 - **Read WLED status**, **WLED /win → variables**, **WLED preset**, **WLED HTTP command** and **Write WLED JSON**.
 - **Condition:** equality, inequality, greater-than and less-than comparisons.
@@ -228,7 +258,7 @@ Importable examples:
 - [Basic door-to-preset flow](HCPBridgeESP32/examples/tor-wled.json)
 - [Save and restore a preset with typed variables](HCPBridgeESP32/examples/preset-sichern-wiederherstellen.json)
 
-Maximums: **24 blocks, 48 connections, 24 variables and 16 queued steps**. Cycles are rejected; use a timer trigger for repetition. Timer intervals start at one second, and delays are limited to one hour. Incoming branches execute independently rather than waiting for a join. Saving replaces the active graph and clears waiting steps.
+Maximums: **32 blocks, 48 connections, 24 variables and 16 queued steps**. Cycles are rejected; use a timer trigger for repetition. Timer intervals start at one second, and delays are limited to one hour. Incoming branches execute independently rather than waiting for a join. Saving replaces the active graph and clears waiting steps.
 
 ---
 
@@ -395,7 +425,9 @@ Sensors are enabled via the Web UI under **Sensor Configuration** — one checkb
 > **There is only one firmware per board any more.** Older releases shipped separate `…a` (without sensors) and `…b` (with sensors) binaries — those are gone. Flash `esp32-vX.Y.Z.bin`, `HCP_Giffordv2-vX.Y.Z.bin` or `HCP_Giffordv3-vX.Y.Z.bin` for your board and switch the sensors on in the Web UI.
 
 Supported sensors:
+- **AHT20** (I2C, address 0x38) — temperature and humidity; shares the configured SDA/SCL pins with BMP280/BME280. With BMP280 enabled, AHT20 supplies humidity and BMP280 supplies temperature/pressure.
 - **BME280** (I2C) — temperature, humidity, pressure
+- **BMP280** (I2C, address 0x76 or 0x77) — temperature and pressure, using the configured SDA/SCL pins
 - **DS18x20** (OneWire) — temperature
 - **DHT22** — temperature, humidity
 - **HC-SR04** (ultrasonic) — distance / **parking space detection**
@@ -502,7 +534,9 @@ The images below were rendered from the **2.0.2 WebUI source** with sanitized ex
 | Wi-Fi / MQTT / device settings | [webui-settings.png](Doc/Images/webui-settings.png) |
 | System and firmware | [webui-system.png](Doc/Images/webui-system.png) |
 | Flow editor | [webui-flow-editor.png](Doc/Images/webui-flow-editor.png) |
-| WLED connection | [webui-wled-connection.png](Doc/Images/webui-wled-connection.png) |
+| WLED devices | [webui-wled-connection.png](Doc/Images/webui-wled-connection.png) |
+| Time and location | [webui-time-settings.png](Doc/Images/webui-time-settings.png) |
+| Solar trigger | [webui-solar-trigger.png](Doc/Images/webui-solar-trigger.png) |
 | Typed variables | [webui-variables.png](Doc/Images/webui-variables.png) |
 | WLED field values | [webui-wled-values.png](Doc/Images/webui-wled-values.png) |
 | Bus log | [webui-bus-log.png](Doc/Images/webui-bus-log.png) |

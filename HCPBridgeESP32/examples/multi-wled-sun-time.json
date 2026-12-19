@@ -1,0 +1,108 @@
+{
+  "enabled": false,
+  "host": "192.168.1.50",
+  "devices": [
+    {
+      "id": "garage",
+      "name": "Garage",
+      "host": "192.168.1.50"
+    },
+    {
+      "id": "garden",
+      "name": "Garten",
+      "host": "192.168.1.60"
+    }
+  ],
+  "defaultDevice": "garage",
+  "time": {
+    "server": "pool.ntp.org",
+    "timezone": "CET-1CEST,M3.5.0,M10.5.0/3",
+    "locationEnabled": true,
+    "latitude": 52.52,
+    "longitude": 13.405
+  },
+  "variables": [],
+  "nodes": [
+    {
+      "id": 1,
+      "type": "trigger",
+      "event": "sunset",
+      "offset": -30,
+      "days": 127,
+      "x": 60,
+      "y": 100
+    },
+    {
+      "id": 2,
+      "type": "preset",
+      "device": "garage",
+      "source": "literal",
+      "preset": 2,
+      "x": 400,
+      "y": 60
+    },
+    {
+      "id": 3,
+      "type": "preset",
+      "device": "garden",
+      "source": "literal",
+      "preset": 3,
+      "x": 400,
+      "y": 240
+    },
+    {
+      "id": 4,
+      "type": "trigger",
+      "event": "time",
+      "at": "23:00",
+      "days": 127,
+      "x": 60,
+      "y": 440
+    },
+    {
+      "id": 5,
+      "type": "http",
+      "device": "garden",
+      "query": "T=0",
+      "x": 400,
+      "y": 440
+    },
+    {
+      "id": 6,
+      "type": "trigger",
+      "event": "ntp_interval",
+      "minutes": 15,
+      "x": 60,
+      "y": 650
+    },
+    {
+      "id": 7,
+      "type": "read",
+      "device": "garage",
+      "x": 400,
+      "y": 650
+    }
+  ],
+  "edges": [
+    {
+      "from": 1,
+      "to": 2,
+      "port": 0
+    },
+    {
+      "from": 1,
+      "to": 3,
+      "port": 0
+    },
+    {
+      "from": 4,
+      "to": 5,
+      "port": 0
+    },
+    {
+      "from": 6,
+      "to": 7,
+      "port": 0
+    }
+  ]
+}
